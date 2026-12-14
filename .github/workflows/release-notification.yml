@@ -7,7 +7,7 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
+  pull-requests: write
 
 jobs:
   notify:
@@ -27,10 +27,8 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
             --jq '.[] | select(.filename == "src/versions") | .patch // ""' > "$RUNNER_TEMP/versions.patch"
 
-      - name: Prepare release email
+      - name: Prepare release comment
         id: release
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
         run: |
           python3 <<'PY'
           import html
@@ -85,26 +83,21 @@ jobs:
             raise SystemExit(f'No changelog entries found for release {tag}')
 
           body = (
-            f'Hi Team,\n\nThe release PR for {tag} has been merged into releases/main.\n\n'
-            'Please visit the Xe KMD Release Dashboard for release tags and QuickBuild details:\n'
-            'http://10.190.238.53/kmd-release-dashboard/\n\n'
-            'Changes in this release\n\n' + '\n'.join(changes) +
-            f'\n\nRelease PR: {os.environ["PR_URL"]}\n'
+            f'Hi Team,\n\nThe release PR for **{tag}** has been merged into `releases/main`.\n\n'
+            'Please visit the [Xe KMD Release Dashboard](http://10.190.238.53/kmd-release-dashboard/) '
+            'for release tags and QuickBuild details.\n\n'
+            '**Changes in this release**\n\n' + '\n'.join(changes) + '\n'
           )
-          (temp / 'release-email.txt').write_text(body)
+          (temp / 'release-comment.md').write_text(body)
           with output.open('a') as result:
-            result.write(f'is_release=true\ntag={tag}\n')
+            result.write('is_release=true\n')
           PY
 
-      - name: Send release email
+      - name: Post release comment
         if: steps.release.outputs.is_release == 'true'
-        uses: dawidd6/action-send-mail@v3
-        with:
-          server_address: ${{ secrets.SMTP_SERVER }}
-          server_port: ${{ secrets.SMTP_PORT }}
-          username: ${{ secrets.SMTP_USERNAME }}
-          password: ${{ secrets.SMTP_PASSWORD }}
-          from: ${{ secrets.SMTP_FROM }}
-          to: akanksha.hotta@intel.com
-          subject: Xe KMD Release ${{ steps.release.outputs.tag }} merged
-          body: file://${{ runner.temp }}/release-email.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+            -F "body=@$RUNNER_TEMP/release-comment.md"

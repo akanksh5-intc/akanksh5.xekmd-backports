@@ -40,6 +40,9 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.32_261118.21` | | | |
+| | Test only | | Test release notification email |
+| | Test only | | Verify changelog extraction |
 | `xebr_v7.3.31_261118.20` | | | |
 | | linux-next | [`d3f1b058a`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=d3f1b058a77d1754d469ea4eaf43e754d43cdc4c>) | &#91;TEMP&#93; drm/xe/ggtt: invalidate engine GGTT TLBs for multi-queue GTs |
 | | linux-next | [`4b89c9188`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=4b89c9188b1d0bbdc7b0e2f3531eeef9e2732ec8>) | drm/xe/ggtt: Report GGTT errors using structured logging |

@@ -40,6 +40,8 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.33_261118.21` | | | |
+| | Test only | | Verify release notification email |
 | `xebr_v7.3.32_261118.21` | | | |
 | | Test only | | Test release notification email |
 | | Test only | | Verify changelog extraction |

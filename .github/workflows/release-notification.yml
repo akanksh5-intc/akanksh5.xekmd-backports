@@ -1,0 +1,110 @@
+name: Release notification
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [releases/main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  notify:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout merged release
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+
+      - name: Get version changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
+            --jq '.[] | select(.filename == "src/versions") | .patch // ""' > "$RUNNER_TEMP/versions.patch"
+
+      - name: Prepare release email
+        id: release
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          python3 <<'PY'
+          import html
+          import os
+          import re
+          from pathlib import Path
+
+          temp = Path(os.environ['RUNNER_TEMP'])
+          patch = (temp / 'versions.patch').read_text()
+          added_tags = re.findall(r'^\+BACKPORTS_RELEASE_TAG="?([^"\s]+)"?\s*$', patch, re.MULTILINE)
+          output = Path(os.environ['GITHUB_OUTPUT'])
+
+          if not added_tags:
+            with output.open('a') as result:
+              result.write('is_release=false\n')
+            raise SystemExit(0)
+
+          versions = Path('src/versions').read_text()
+          tag_match = re.search(r'^BACKPORTS_RELEASE_TAG="?([^"\s]+)"?\s*$', versions, re.MULTILINE)
+          if not tag_match or added_tags[-1] != tag_match.group(1):
+            raise SystemExit('Release tag in the PR does not match src/versions')
+          tag = tag_match.group(1)
+
+          changes = []
+          in_patch_list = False
+          in_release = False
+          found_release = False
+          for line in Path('changelog.md').read_text().splitlines():
+            if line == '## Patch List':
+              in_patch_list = True
+              continue
+            if not in_patch_list:
+              continue
+            if line.startswith('## '):
+              break
+            release = re.match(r'^\|\s*`(xebr_[^`]+)`\s*\|', line)
+            if release:
+              if in_release:
+                break
+              in_release = release.group(1) == tag
+              found_release = found_release or in_release
+              continue
+            if not in_release:
+              continue
+            row = re.match(r'^\|\s*\|\s*[^|]*\|\s*[^|]*\|\s*(.*?)\s*\|\s*$', line)
+            if row:
+              changes.append('- ' + html.unescape(row.group(1)))
+            elif line and not line.startswith('|'):
+              break
+
+          if not found_release or not changes:
+            raise SystemExit(f'No changelog entries found for release {tag}')
+
+          body = (
+            f'Hi Team,\n\nThe release PR for {tag} has been merged into releases/main.\n\n'
+            'Please visit the Xe KMD Release Dashboard for release tags and QuickBuild details:\n'
+            'http://10.190.238.53/kmd-release-dashboard/\n\n'
+            'Changes in this release\n\n' + '\n'.join(changes) +
+            f'\n\nRelease PR: {os.environ["PR_URL"]}\n'
+          )
+          (temp / 'release-email.txt').write_text(body)
+          with output.open('a') as result:
+            result.write(f'is_release=true\ntag={tag}\n')
+          PY
+
+      - name: Send release email
+        if: steps.release.outputs.is_release == 'true'
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_SERVER }}
+          server_port: ${{ secrets.SMTP_PORT }}
+          username: ${{ secrets.SMTP_USERNAME }}
+          password: ${{ secrets.SMTP_PASSWORD }}
+          from: ${{ secrets.SMTP_FROM }}
+          to: akanksha.hotta@intel.com
+          subject: Xe KMD Release ${{ steps.release.outputs.tag }} merged
+          body: file://${{ runner.temp }}/release-email.txt

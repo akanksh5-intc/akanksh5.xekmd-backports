@@ -1,34 +1,33 @@
 name: Release notification
 
+# GitHub emails these releases to anyone watching the repository's Releases.
 on:
-  pull_request:
-    types: [closed]
-    branches: [releases/main]
+  push:
+    tags:
+      - 'xebr_v*'
 
 permissions:
-  contents: read
-  pull-requests: write
+  contents: write
+  pull-requests: read
 
 jobs:
-  notify:
-    if: github.event.pull_request.merged == true
+  publish-release:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
     steps:
-      - name: Checkout merged release
+      - name: Checkout release tag
         uses: actions/checkout@v5
-        with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
 
-      - name: Get version changes
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+      - name: Find release PR
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
-            --jq '.[] | select(.filename == "src/versions") | .patch // ""' > "$RUNNER_TEMP/versions.patch"
+          COMMIT=$(git rev-parse "$TAG^{commit}")
+          PR_URL=$(gh api "repos/$GH_REPO/commits/$COMMIT/pulls" --jq '.[0].html_url // ""')
+          echo "PR_URL=$PR_URL" >> "$GITHUB_ENV"
 
-      - name: Prepare release comment
-        id: release
+      - name: Prepare release notes
         run: |
           python3 <<'PY'
           import html
@@ -36,21 +35,11 @@ jobs:
           import re
           from pathlib import Path
 
-          temp = Path(os.environ['RUNNER_TEMP'])
-          patch = (temp / 'versions.patch').read_text()
-          added_tags = re.findall(r'^\+BACKPORTS_RELEASE_TAG="?([^"\s]+)"?\s*$', patch, re.MULTILINE)
-          output = Path(os.environ['GITHUB_OUTPUT'])
-
-          if not added_tags:
-            with output.open('a') as result:
-              result.write('is_release=false\n')
-            raise SystemExit(0)
-
+          tag = os.environ['TAG']
           versions = Path('src/versions').read_text()
           tag_match = re.search(r'^BACKPORTS_RELEASE_TAG="?([^"\s]+)"?\s*$', versions, re.MULTILINE)
-          if not tag_match or added_tags[-1] != tag_match.group(1):
-            raise SystemExit('Release tag in the PR does not match src/versions')
-          tag = tag_match.group(1)
+          if not tag_match or tag_match.group(1) != tag:
+            raise SystemExit(f'Tag {tag} does not match BACKPORTS_RELEASE_TAG in src/versions')
 
           changes = []
           in_patch_list = False
@@ -88,16 +77,17 @@ jobs:
             'for release tags and QuickBuild details.\n\n'
             '**Changes in this release**\n\n' + '\n'.join(changes) + '\n'
           )
-          (temp / 'release-comment.md').write_text(body)
-          with output.open('a') as result:
-            result.write('is_release=true\n')
+          if os.environ.get('PR_URL'):
+            body += f'\n**Release PR:** {os.environ["PR_URL"]}\n'
+          Path(os.environ['RUNNER_TEMP'], 'release-notes.md').write_text(body)
           PY
 
-      - name: Post release comment
-        if: steps.release.outputs.is_release == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+      - name: Publish GitHub release
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
-            -F "body=@$RUNNER_TEMP/release-comment.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists"
+            exit 0
+          fi
+          gh release create "$TAG" --verify-tag \
+            --title "Xe KMD Release $TAG" \
+            --notes-file "$RUNNER_TEMP/release-notes.md"
